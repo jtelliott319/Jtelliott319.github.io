@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ride Ops Sim - Prototype</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #1a2129; --line: #2a333d; --text: #e6e9ec; --muted: #8b96a3;
+    --green: #3fb950; --amber: #d29922; --red: #f85149; --blue: #58a6ff; --purple: #a371f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0 12px 0 0; }
+  .clock { font-variant-numeric: tabular-nums; font-size: 15px; color: var(--muted); margin-left: auto; }
+  button, select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 12px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  svg { width: 100%; height: auto; display: block; }
+  #dispatchBtn { width: 100%; font-size: 18px; font-weight: 700; padding: 14px; background: #1f6f35; border-color: var(--green); margin: 8px 0; }
+  #dispatchBtn.ready { animation: pulse 1s infinite alternate; }
+  @keyframes pulse { from { box-shadow: 0 0 0 0 rgba(63,185,80,.0); } to { box-shadow: 0 0 14px 2px rgba(63,185,80,.6); } }
+  #estopBtn { width: 100%; background: #6e1b1b; border-color: var(--red); font-weight: 700; }
+  #estopBtn.active { background: var(--red); color: #fff; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--green); width: 0; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 3px 0; }
+  .muted { color: var(--muted); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  #log { font-size: 13px; max-height: 220px; overflow-y: auto; font-variant-numeric: tabular-nums; }
+  #log div { padding: 2px 0; border-bottom: 1px solid var(--line); }
+  .ok { color: var(--green); } .warn { color: var(--amber); } .bad { color: var(--red); }
+  label { font-size: 14px; display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎢 Ride Ops Sim</h1>
+  <button id="pauseBtn">⏸ Pause</button>
+  <select id="speedSel">
+    <option value="1">1×</option><option value="2">2×</option><option value="5">5×</option>
+    <option value="10">10×</option><option value="20">20×</option>
+  </select>
+  <button id="resetBtn">↺ Reset</button>
+  <span class="clock" id="clock">09:00:00</span>
+</header>
+
+<main>
+  <section class="card">
+    <svg id="svg" viewBox="-30 0 900 530">
+      <path id="trackBase" fill="none" stroke="#2a333d" stroke-width="16" stroke-linejoin="round"></path>
+      <g id="zoneLayer"></g>
+      <g id="tickLayer"></g>
+      <g id="signalLayer"></g>
+      <g id="labelLayer" font-size="13" fill="#8b96a3"></g>
+      <g id="vehLayer"></g>
+    </svg>
+    <div class="legend" id="legend"></div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--green)"></span>Block clear</span>
+      <span><span class="dot" style="background:var(--red)"></span>Block occupied</span>
+      <span class="muted">Spacebar = Dispatch</span>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>Station / Control Panel</h2>
+      <div class="row"><span id="stationVeh">-</span><span id="stationState" class="muted">-</span></div>
+      <div class="bar"><div id="stationBar"></div></div>
+      <button id="dispatchBtn" disabled>DISPATCH</button>
+      <button id="estopBtn">E-STOP</button>
+      <label><input type="checkbox" id="autoChk"> Auto-dispatch when ready</label>
+    </div>
+
+    <div class="card">
+      <h2>Stats</h2>
+      <div class="row"><span>Dispatches</span><span id="sDisp">0</span></div>
+      <div class="row"><span>Throughput (riders/hr)</span><span id="sTput">-</span></div>
+      <div class="row"><span>Avg dispatch interval</span><span id="sInt">-</span></div>
+      <div class="row"><span>Mechanical faults</span><span id="sFault">0</span></div>
+      <div class="row"><span>Slow riders</span><span id="sSlow">0</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Blocks</h2>
+      <div id="blocks"></div>
+    </div>
+
+    <div class="card">
+      <h2>Event Log</h2>
+      <div id="log"></div>
+    </div>
+  </aside>
+</main>
+
+<script>
+// =====================================================================
+//  CONFIG: edit these to change the ride
+// =====================================================================
+const CONFIG = {
+  seed: 42,                    // same seed = same random events every run
+  vehicleCount: 4,             // must be fewer than the number of zones
+  ridersPerVehicle: 12,
+
+  // Zones in ride order. The first "station" zone is the load/unload point.
+  // Each zone is a block: only one vehicle can be in it at a time.
+  // length = metres, speed = target metres/second
+  zones: [
+    { name: "Station",          type: "station", length: 20,  speed: 1.5 },
+    { name: "Lift Hill",        type: "lift",    length: 60,  speed: 2.5 },
+    { name: "First Drop",       type: "ride",    length: 110, speed: 14  },
+    { name: "Helix",            type: "ride",    length: 90,  speed: 10  },
+    { name: "Mid-Course Brake", type: "brake",   length: 25,  speed: 4   },
+    { name: "Airtime Hills",    type: "ride",    length: 100, speed: 12  },
+    { name: "Final Brake",      type: "brake",   length: 30,  speed: 3   },
+    { name: "Transfer",         type: "holding", length: 25,  speed: 1.5 },
+  ],
+
+  accel: 2.5,                  // m/s² speeding up
+  decel: 4,                    // m/s² normal braking (E-stop brakes at 2x this)
+
+  unloadTime: 15,              // seconds
+  loadTime: 25,                // seconds
+  slowRiderChance: 0.2,        // chance per load or unload phase
+  slowRiderDelay: [10, 40],    // extra seconds [min, max]
+
+  faultChancePerCycle: 0.1,    // chance a dispatched vehicle has a fault this lap
+  faultDuration: [20, 90],     // seconds stopped [min, max]
+
+  startHour: 9,                // sim clock start time
+};
+
+// Track drawing (SVG path). Zones are spread along it in proportion to their length.
+const TRACK_D = "M 150 460 L 450 460 C 600 460 650 420 700 340 L 760 120 C 780 60 700 40 660 90 " +
+                "L 560 220 C 520 270 460 270 420 220 L 330 110 C 290 60 210 60 180 110 " +
+                "C 120 210 60 300 80 400 C 90 440 110 460 150 460 Z";
+
+const TYPE_COLORS = { station: "#3fb950", lift: "#a371f7", ride: "#58a6ff", brake: "#d29922", holding: "#8b96a3" };
+
+// =====================================================================
+//  RANDOM NUMBERS (seeded so runs are repeatable)
+// =====================================================================
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(CONFIG.seed);
+const between = ([min, max]) => min + rand() * (max - min);
+
+// =====================================================================
+//  MODEL
+// =====================================================================
+const zones = CONFIG.zones.map((z, i) => ({ ...z, index: i, occupant: null, start: 0 }));
+let TOTAL = 0;
+zones.forEach(z => { z.start = TOTAL; TOTAL += z.length; });
+const stationIdx = zones.findIndex(z => z.type === "station");
+const nextIdx = i => (i + 1) % zones.length;
+
+const sim = {
+  time: 0, paused: false, speed: 1, estop: false,
+  dispatches: 0, lastDispatch: null, intervals: [], faults: 0, slowRiders: 0,
+};
+
+if (CONFIG.vehicleCount >= zones.length) alert("vehicleCount must be less than the number of zones");
+
+// Place vehicles: #1 at the station, the rest queued in the zones behind it
+const vehicles = [];
+for (let k = 0; k < CONFIG.vehicleCount; k++) {
+  const zi = (stationIdx - k + zones.length) % zones.length;
+  const v = { id: k + 1, zone: zi, pos: 0, speed: 0, state: "running", timer: 0, phaseTotal: 1, fault: null };
+  zones[zi].occupant = v;
+  vehicles.push(v);
+  if (k === 0) { v.pos = zones[zi].length; startPhase(v, "loading"); }
+}
+
+function startPhase(v, phase) {
+  v.state = phase;
+  v.timer = phase === "unloading" ? CONFIG.unloadTime : CONFIG.loadTime;
+  if (rand() < CONFIG.slowRiderChance) {
+    const extra = between(CONFIG.slowRiderDelay);
+    v.timer += extra;
+    sim.slowRiders++;
+    log(`Vehicle ${v.id}: slow rider ${phase === "unloading" ? "exiting" : "boarding"} (+${Math.round(extra)}s)`, "warn");
+  }
+  v.phaseTotal = v.timer;
+}
+
+function stationVehicle() { return zones[stationIdx].occupant; }
+
+function canDispatch() {
+  const v = stationVehicle();
+  return !!v && v.state === "ready" && !zones[nextIdx(stationIdx)].occupant && !sim.estop;
+}
+
+function dispatch() {
+  if (!canDispatch()) return;
+  const v = stationVehicle();
+  const nz = zones[nextIdx(stationIdx)];
+  zones[stationIdx].occupant = null;
+  nz.occupant = v;
+  v.zone = nz.index; v.pos = 0; v.state = "running";
+
+  sim.dispatches++;
+  if (sim.lastDispatch !== null) sim.intervals.push(sim.time - sim.lastDispatch);
+  sim.lastDispatch = sim.time;
+  log(`Vehicle ${v.id} dispatched`, "ok");
+
+  // Roll for a mechanical fault somewhere on this lap
+  if (rand() < CONFIG.faultChancePerCycle) {
+    const candidates = zones.filter(z => z.type !== "station");
+    const fz = candidates[Math.floor(rand() * candidates.length)];
+    v.fault = { zone: fz.index, pos: fz.length * (0.2 + rand() * 0.6), duration: between(CONFIG.faultDuration) };
+  }
+}
+
+// One fixed simulation step of dt seconds
+function step(dt) {
+  sim.time += dt;
+
+  for (const v of vehicles) {
+    const z = zones[v.zone];
+
+    // --- Station phases ---
+    if (v.state === "unloading" || v.state === "loading") {
+      v.timer -= dt;
+      if (v.timer <= 0) {
+        if (v.state === "unloading") startPhase(v, "loading");
+        else { v.state = "ready"; log(`Vehicle ${v.id} ready for dispatch`); }
+      }
+      continue;
+    }
+    if (v.state === "ready") {
+      if (document.getElementById("autoChk").checked) dispatch();
+      continue;
+    }
+
+    // --- Mechanical fault (stopped, waiting for maintenance) ---
+    if (v.state === "fault") {
+      v.timer -= dt;
+      if (v.timer <= 0) { v.state = "running"; log(`Vehicle ${v.id}: fault cleared, resuming`, "ok"); }
+      continue;
+    }
+
+    // --- Running along the track ---
+    const nz = zones[nextIdx(v.zone)];
+    const atStation = z.type === "station";
+    const mustStopAtEnd = atStation || (nz.occupant && nz.occupant !== v);
+    const remaining = mustStopAtEnd ? Math.max(0, z.length - v.pos) : Infinity;
+
+    // Target speed = zone speed, capped so we can still stop in time
+    let target = Math.min(z.speed, Math.sqrt(2 * CONFIG.decel * remaining));
+    if (sim.estop) target = 0;
+
+    if (v.speed < target) v.speed = Math.min(target, v.speed + CONFIG.accel * dt);
+    else v.speed = Math.max(target, v.speed - CONFIG.decel * (sim.estop ? 2 : 1.5) * dt);
+
+    v.pos += v.speed * dt;
+
+    // Hit a scheduled fault point?
+    if (v.fault && v.fault.zone === v.zone && v.pos >= v.fault.pos) {
+      v.pos = v.fault.pos; v.speed = 0; v.state = "fault"; v.timer = v.fault.duration;
+      sim.faults++;
+      log(`Vehicle ${v.id}: MECHANICAL FAULT in ${z.name} (~${Math.round(v.fault.duration)}s)`, "bad");
+      v.fault = null;
+      continue;
+    }
+
+    // Reached the end of the zone
+    if (v.pos >= z.length) {
+      if (atStation) {
+        v.pos = z.length; v.speed = 0; startPhase(v, "unloading");
+      } else if (!nz.occupant) {
+        z.occupant = null; nz.occupant = v;     // hand off to next block
+        v.pos -= z.length; v.zone = nz.index;
+      } else {
+        v.pos = z.length; v.speed = 0;          // held at block boundary
+      }
+    }
+  }
+}
+
+// =====================================================================
+//  VIEW
+// =====================================================================
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const $ = id => document.getElementById(id);
+
+$("trackBase").setAttribute("d", TRACK_D);
+const trackPath = $("trackBase");
+const P = trackPath.getTotalLength();
+
+function pointAt(s) {
+  const wrapped = ((s % TOTAL) + TOTAL) % TOTAL;
+  return trackPath.getPointAtLength(wrapped / TOTAL * P);
+}
+function normalAt(s) {
+  const a = pointAt(s - 0.5), b = pointAt(s + 0.5);
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+  return { x: -dy / len, y: dx / len };
+}
+
+// Zones, block boundary ticks, signals, labels
+zones.forEach(z => {
+  const len = z.length / TOTAL * P, off = z.start / TOTAL * P;
+  el("path", { d: TRACK_D, fill: "none", stroke: TYPE_COLORS[z.type] || "#ccc", "stroke-width": 6,
+    "stroke-dasharray": `${len} ${P}`, "stroke-dashoffset": -off }, $("zoneLayer"));
+
+  const p = pointAt(z.start), n = normalAt(z.start);
+  el("line", { x1: p.x - n.x * 10, y1: p.y - n.y * 10, x2: p.x + n.x * 10, y2: p.y + n.y * 10,
+    stroke: "#e6e9ec", "stroke-width": 2 }, $("tickLayer"));
+  z.signalEl = el("circle", { cx: p.x + n.x * 17, cy: p.y + n.y * 17, r: 5 }, $("signalLayer"));
+
+  const mid = z.start + z.length / 2, m = pointAt(mid), nm = normalAt(mid);
+  const t = el("text", { x: m.x + nm.x * 30, y: m.y + nm.y * 30, "text-anchor": "middle", "dominant-baseline": "middle" }, $("labelLayer"));
+  t.textContent = z.name;
+});
+
+// Legend
+$("legend").innerHTML = Object.entries(TYPE_COLORS)
+  .map(([k, c]) => `<span><span class="dot" style="background:${c}"></span>${k}</span>`).join("");
+
+// Vehicles
+vehicles.forEach(v => {
+  v.g = el("g", {}, $("vehLayer"));
+  v.rect = el("rect", { x: -13, y: -8, width: 26, height: 16, rx: 4, stroke: "#0f1419", "stroke-width": 2 }, v.g);
+  v.label = el("text", { "text-anchor": "middle", "dominant-baseline": "central", "font-size": 11,
+    "font-weight": 700, fill: "#0f1419" }, $("vehLayer"));
+  v.label.textContent = v.id;
+});
+
+function statusOf(v) {
+  switch (v.state) {
+    case "unloading": return { text: "Unloading", color: "#2ea8a0" };
+    case "loading":   return { text: "Loading",   color: "#2ea8a0" };
+    case "ready":     return { text: "Ready",     color: "#3fb950" };
+    case "fault":     return { text: "FAULT",     color: "#f85149" };
+    default:
+      if (sim.estop) return { text: "E-stopped", color: "#f85149" };
+      return v.speed < 0.05 ? { text: "Held", color: "#d29922" } : { text: `${v.speed.toFixed(1)} m/s`, color: "#e6e9ec" };
+  }
+}
+
+function fmtClock(t) {
+  const s = Math.floor(t + CONFIG.startHour * 3600);
+  const h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60, sec = s % 60;
+  return [h, m, sec].map(x => String(x).padStart(2, "0")).join(":");
+}
+
+function log(msg, cls = "") {
+  const d = document.createElement("div");
+  d.className = cls;
+  d.textContent = `${fmtClock(sim.time)}  ${msg}`;
+  $("log").prepend(d);
+  while ($("log").children.length > 80) $("log").lastChild.remove();
+}
+
+function render() {
+  for (const v of vehicles) {
+    const s = zones[v.zone].start + v.pos;
+    const p = pointAt(s), a = pointAt(s - 1), b = pointAt(s + 1);
+    const ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    v.g.setAttribute("transform", `translate(${p.x},${p.y}) rotate(${ang})`);
+    v.rect.setAttribute("fill", statusOf(v).color);
+    v.label.setAttribute("x", p.x); v.label.setAttribute("y", p.y);
+  }
+  zones.forEach(z => z.signalEl.setAttribute("fill", z.occupant ? "#f85149" : "#3fb950"));
+
+  // Station panel
+  const sv = stationVehicle();
+  if (sv) {
+    $("stationVeh").textContent = `Vehicle ${sv.id}`;
+    const timed = sv.state === "loading" || sv.state === "unloading";
+    $("stationState").textContent = timed ? `${statusOf(sv).text} - ${Math.ceil(sv.timer)}s` : statusOf(sv).text;
+    $("stationBar").style.width = timed ? `${100 * (1 - sv.timer / sv.phaseTotal)}%` : (sv.state === "ready" ? "100%" : "0%");
+  } else {
+    $("stationVeh").textContent = "Station empty"; $("stationState").textContent = ""; $("stationBar").style.width = "0%";
+  }
+  const ok = canDispatch();
+  $("dispatchBtn").disabled = !ok;
+  $("dispatchBtn").classList.toggle("ready", ok);
+
+  // Stats
+  $("clock").textContent = fmtClock(sim.time);
+  $("sDisp").textContent = sim.dispatches;
+  $("sTput").textContent = sim.time > 60 ? Math.round(sim.dispatches * CONFIG.ridersPerVehicle / (sim.time / 3600)) : "-";
+  const avg = sim.intervals.length ? sim.intervals.reduce((a, b) => a + b, 0) / sim.intervals.length : null;
+  $("sInt").textContent = avg ? `${Math.round(avg)}s` : "-";
+  $("sFault").textContent = sim.faults;
+  $("sSlow").textContent = sim.slowRiders;
+
+  // Blocks list
+  $("blocks").innerHTML = zones.map(z => {
+    const occ = z.occupant ? `Vehicle ${z.occupant.id} · ${statusOf(z.occupant).text}` : "clear";
+    return `<div class="row"><span><span class="dot" style="background:${z.occupant ? "#f85149" : "#3fb950"}"></span>${z.name}</span>
+            <span class="muted">${occ}</span></div>`;
+  }).join("");
+}
+
+// =====================================================================
+//  LOOP + CONTROLS
+// =====================================================================
+const DT = 0.05;          // sim step (seconds)
+let last = performance.now(), accum = 0;
+function frame(now) {
+  const real = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!sim.paused) {
+    accum += real * sim.speed;
+    while (accum >= DT) { step(DT); accum -= DT; }
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+
+$("dispatchBtn").onclick = dispatch;
+$("estopBtn").onclick = () => {
+  sim.estop = !sim.estop;
+  $("estopBtn").classList.toggle("active", sim.estop);
+  $("estopBtn").textContent = sim.estop ? "RESET E-STOP" : "E-STOP";
+  log(sim.estop ? "E-STOP activated" : "E-stop reset", sim.estop ? "bad" : "ok");
+};
+$("pauseBtn").onclick = () => {
+  sim.paused = !sim.paused;
+  $("pauseBtn").textContent = sim.paused ? "▶ Play" : "⏸ Pause";
+};
+$("speedSel").onchange = e => sim.speed = Number(e.target.value);
+$("resetBtn").onclick = () => location.reload();
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); dispatch(); }
+});
+
+log("Ride opened. Vehicle 1 loading at station.");
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
